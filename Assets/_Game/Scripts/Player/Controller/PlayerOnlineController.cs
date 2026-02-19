@@ -7,12 +7,13 @@ public struct InputPayload : INetworkSerializable
     public int tick;
     public Vector3 inputVector;
     public bool jumpPressed;
-
+    public Quaternion rotation; // THÊM DÒNG NÀY
     public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
     {
         serializer.SerializeValue(ref tick);
         serializer.SerializeValue(ref inputVector);
         serializer.SerializeValue(ref jumpPressed);
+        serializer.SerializeValue(ref rotation);
     }
 }
 
@@ -70,10 +71,11 @@ public class PlayerOnlineController : NetworkBehaviour
     // Buffers lưu lịch sử
     private List<InputPayload> inputBuffer = new List<InputPayload>();
     private List<StatePayload> stateBuffer = new List<StatePayload>();
-
+    private PlayerCamera _playerCamera;
     void Awake()
     {
         _col = GetComponent<CapsuleCollider>();
+        _playerCamera = GetComponentInChildren<PlayerCamera>();
         minTimeBetweenTicks = 1f / TICK_RATE;
     }
 
@@ -96,7 +98,6 @@ public class PlayerOnlineController : NetworkBehaviour
             currentTick = 0; // Reset tick
         }
     }
-    bool isGrounded = false;
     void Update()
     {
         if (!IsSpawned) return;
@@ -123,12 +124,21 @@ public class PlayerOnlineController : NetworkBehaviour
         if (!IsOwner) return;
         currentTick++;
 
+        float horizontal = Input.GetAxisRaw("Horizontal");
+        float vertical = Input.GetAxisRaw("Vertical");
+        Vector3 rawInput = new Vector3(horizontal, 0, vertical).normalized;
+
+        // 3. CHUYỂN ĐỔI: Sử dụng hướng của chính Object này (vì nó đã xoay Y theo chuột)
+        // transform.forward lúc này là hướng mặt của nhân vật
+        Vector3 worldDirection = (transform.right * rawInput.x + transform.forward * rawInput.z).normalized;
+
         // 1. Thu thập Input từ Owner
         InputPayload inputPayload = new InputPayload()
         {
             tick = currentTick,
-            inputVector = new Vector3(Input.GetAxisRaw("Horizontal"), 0, Input.GetAxisRaw("Vertical")).normalized,
-            jumpPressed = Input.GetButton("Jump")
+            inputVector = worldDirection,
+            jumpPressed = Input.GetButton("Jump"),
+            rotation = transform.rotation 
         };
 
         // 2. Client Prediction (Dự đoán)
@@ -156,6 +166,7 @@ public class PlayerOnlineController : NetworkBehaviour
         // Thì nó đã di chuyển trong HandleTick rồi, không được di chuyển lại ở đây nữa.
         if (!IsOwner)
         {
+            transform.rotation = input.rotation;
             ExecuteMovement(input, minTimeBetweenTicks);
         }
 
@@ -203,16 +214,15 @@ public class PlayerOnlineController : NetworkBehaviour
 
         // Gộp vận tốc: X, Z từ input, Y từ trọng lực/nhảy
         Vector3 combinedVelocity = new Vector3(moveInput.x, _velocity.y, moveInput.z);
-        _velocity = new Vector3(moveInput.x, _velocity.y, moveInput.z);
+        _velocity = combinedVelocity;
         // 4. DI CHUYỂN (Chỉ dùng CalculateKinematicMove, BỎ transform.Translate)
         // Gán trực tiếp vào position để Netcode kiểm soát chính xác
         transform.position = CalculateKinematicMove(combinedVelocity, deltaTime);
-
-        // 5. Xoay nhân vật
-        if (input.inputVector != Vector3.zero)
-        {
-            transform.rotation = Quaternion.LookRotation(input.inputVector);
-        }
+        //// 5. Xoay nhân vật
+        //if (input.inputVector != Vector3.zero)
+        //{
+        //    transform.rotation = Quaternion.LookRotation(input.inputVector);
+        //}
     }
 
     // THUẬT TOÁN KINEMATIC TRƯỢT TƯỜNG
